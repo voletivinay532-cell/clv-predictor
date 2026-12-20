@@ -10,8 +10,6 @@ Predict how much revenue each customer will generate over the next 6 to 12 month
 pip install -r requirements.txt && streamlit run app.py
 ```
 
-![The dashboard in action](docs/demo.gif)
-
 ## Results
 
 Two datasets: the real UCI Online Retail log, and the simulated sample the app ships with. Same protocol on both: fit on everything before a cutoff, then score the last 90 days, which the model never saw.
