@@ -195,3 +195,72 @@ def test_holdout_evaluation_runs_and_reports_metrics():
     assert -1 <= metrics["spend_spearman"] <= 1
     assert metrics["spend_mae"] >= 0
     assert len(result["deciles"]) == 10
+
+
+# --------------------------------------------------------------------------- real dataset loader
+def test_online_retail_cleaning():
+    import load_online_retail
+
+    raw = pd.DataFrame(
+        {
+            "InvoiceNo": ["10001", "10002", "C10003", "10004", "10005", "10006"],
+            "Quantity": [2, -1, 1, 1, 1, 3],
+            "InvoiceDate": pd.to_datetime(
+                ["2011-01-01", "2011-01-02", "2011-01-03", "2011-01-04", "2011-01-05", "2011-01-06"]
+            ),
+            "UnitPrice": [10.0, 5.0, 20.0, 0.0, 7.5, 2.0],
+            "CustomerID": [1.0, 1.0, 2.0, 2.0, float("nan"), 3.0],
+        }
+    )
+    cleaned = load_online_retail.clean(raw)
+
+    assert list(cleaned.columns) == ["customer_id", "transaction_date", "amount"]
+    assert set(cleaned["customer_id"]) == {"1", "3"}
+    assert cleaned["amount"].tolist() == [20.0, 6.0]
+    assert cleaned["transaction_date"].is_monotonic_increasing
+
+
+def test_online_retail_cleaning_rejects_unexpected_columns():
+    import load_online_retail
+
+    with pytest.raises(SystemExit):
+        load_online_retail.clean(pd.DataFrame({"InvoiceNo": ["1"], "Quantity": [1]}))
+
+
+# --------------------------------------------------------------------------- gradient boosting path
+def test_rfm_features_shape():
+    tx = app.generate_sample_transactions(400, seed=12)
+    cutoff = tx["transaction_date"].max() - pd.Timedelta(days=90)
+    calibration = tx[tx["transaction_date"] <= cutoff]
+    features = evaluation.rfm_features(calibration, cutoff)
+
+    assert len(features) == calibration["customer_id"].nunique()
+    assert features.notna().all().all()
+    assert (features["n_transactions"] >= 1).all()
+    assert (features["recency_days"] >= 0).all()
+
+
+def test_boosted_holdout_predictions():
+    tx = app.generate_sample_transactions(400, seed=12)
+    cutoff = tx["transaction_date"].max() - pd.Timedelta(days=90)
+    calibration = tx[tx["transaction_date"] <= cutoff]
+    index = pd.Index(calibration["customer_id"].unique())
+
+    predictions = evaluation.boosted_holdout(calibration, cutoff, 90, index)
+
+    assert len(predictions) == len(index)
+    assert predictions.notna().all()
+    assert (predictions >= 0).all()
+    assert predictions.sum() > 0
+
+
+def test_boosted_model_is_in_the_comparison():
+    tx = app.generate_sample_transactions(400, seed=12)
+    result = evaluation.evaluate(tx, 90)
+    baselines = result["metrics"]["baselines"]
+
+    assert evaluation.BOOSTED_LABEL in baselines
+    row = baselines[evaluation.BOOSTED_LABEL]
+    assert row["mae"] > 0
+    assert row["predicted_total"] > 0
+    assert row["top_decile_lift"] >= 0
