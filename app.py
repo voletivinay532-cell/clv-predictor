@@ -204,13 +204,43 @@ def build_summary(tx: pd.DataFrame) -> pd.DataFrame:
     return summary
 
 
+PENALIZER_SEQUENCE = (0.01, 0.1, 1.0)
+
+
+def _fit_beta_geo(frequency, recency, T):
+    """Fit BG/NBD, tightening the regularisation until the fit converges.
+
+    Messy real transaction logs (one-off buyers, long observation windows) can
+    fail to converge at the default penaliser, so we try stronger ones.
+    """
+    last_error = None
+    for penalizer in PENALIZER_SEQUENCE:
+        try:
+            model = BetaGeoFitter(penalizer_coef=penalizer)
+            model.fit(frequency, recency, T)
+            return model
+        except Exception as exc:
+            last_error = exc
+    raise last_error
+
+
+def _fit_gamma_gamma(frequency, monetary_value):
+    last_error = None
+    for penalizer in PENALIZER_SEQUENCE:
+        try:
+            model = GammaGammaFitter(penalizer_coef=penalizer)
+            model.fit(frequency, monetary_value)
+            return model
+        except Exception as exc:
+            last_error = exc
+    raise last_error
+
+
 def _probabilistic(summary: pd.DataFrame, horizons: tuple[int, ...], discount_rate: float) -> pd.DataFrame:
     out = summary.copy()
-    bgf = BetaGeoFitter(penalizer_coef=0.01)
-    bgf.fit(out["frequency"], out["recency"], out["T"])
+    bgf = _fit_beta_geo(out["frequency"], out["recency"], out["T"])
     repeat = out[out["frequency"] > 0]
-    ggf = GammaGammaFitter(penalizer_coef=0.01)
-    ggf.fit(repeat["frequency"], repeat["monetary_value"])
+    ggf = _fit_gamma_gamma(repeat["frequency"], repeat["monetary_value"])
     f, r, t = out["frequency"], out["recency"], out["T"]
     out["p_alive"] = np.asarray(bgf.conditional_probability_alive(f, r, t))
 
