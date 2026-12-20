@@ -425,7 +425,7 @@ def main() -> None:
             )
             st.download_button(
                 "Download this sample as CSV",
-                tx.to_csv(index=False).encode("utf-8"),
+                tx[["customer_id", "transaction_date", "amount"]].to_csv(index=False).encode("utf-8"),
                 file_name="transactions_sample.csv",
                 mime="text/csv",
             )
