@@ -1,8 +1,12 @@
 streamlit==1.65.0
 pandas==2.3.3
-numpy==2.2.6
 plotly==7.2.0
 lifetimes==0.11.3
-scipy==1.15.3
-scikit-learn==1.7.2
 openpyxl==3.1.5
+
+# Compiled packages are pinned by minimum rather than exact version: Streamlit
+# Community Cloud picks the Python version, and an exact pin forces a slow (or
+# failing) source build when that version has no wheel yet.
+numpy>=2.2.6
+scipy>=1.15.3
+scikit-learn>=1.7.2
