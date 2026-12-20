@@ -2,6 +2,8 @@
 
 Predict how much revenue each customer will generate over the next 6 to 12 months from nothing but a transaction log, and explore it in an interactive dashboard.
 
+**Live demo:** https://clv-predictor-vinay.streamlit.app/ - the dashboard runs on Streamlit Community Cloud with the sample data already loaded.
+
 [![tests](https://github.com/voletivinay532-cell/clv-predictor/actions/workflows/tests.yml/badge.svg)](https://github.com/voletivinay532-cell/clv-predictor/actions/workflows/tests.yml)
 
 ```bash
