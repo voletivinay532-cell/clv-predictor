@@ -2,6 +2,8 @@
 
 Predict how much revenue each customer will generate over the next 6 to 12 months from nothing but a transaction log, and explore it in an interactive dashboard.
 
+[![tests](https://github.com/voletivinay532-cell/clv-predictor/actions/workflows/tests.yml/badge.svg)](https://github.com/voletivinay532-cell/clv-predictor/actions/workflows/tests.yml)
+
 ```bash
 pip install -r requirements.txt && streamlit run app.py
 ```
