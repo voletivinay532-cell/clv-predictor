@@ -20,6 +20,7 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 from scipy import stats
+from sklearn.ensemble import HistGradientBoostingRegressor
 
 import app as clv
 
@@ -47,13 +48,9 @@ def holdout_split(tx: pd.DataFrame, holdout_days: int) -> tuple[pd.DataFrame, pd
 def predict_holdout(calibration: pd.DataFrame, cutoff: pd.Timestamp, holdout_days: int) -> pd.DataFrame:
     """Expected purchases and spend per customer over the holdout window."""
     summary = clv.build_summary(calibration)
-    from lifetimes import BetaGeoFitter, GammaGammaFitter
-
-    bgf = BetaGeoFitter(penalizer_coef=0.01)
-    bgf.fit(summary["frequency"], summary["recency"], summary["T"])
+    bgf = clv._fit_beta_geo(summary["frequency"], summary["recency"], summary["T"])
     repeat = summary[summary["frequency"] > 0]
-    ggf = GammaGammaFitter(penalizer_coef=0.01)
-    ggf.fit(repeat["frequency"], repeat["monetary_value"])
+    ggf = clv._fit_gamma_gamma(repeat["frequency"], repeat["monetary_value"])
 
     population_value = float(repeat["monetary_value"].mean())
     expected_value = np.asarray(
@@ -77,6 +74,70 @@ def predict_holdout(calibration: pd.DataFrame, cutoff: pd.Timestamp, holdout_day
     )
     predictions["predicted_spend"] = predictions["predicted_purchases"] * predictions["expected_order_value"]
     return predictions
+
+
+def rfm_features(tx: pd.DataFrame, as_of: pd.Timestamp) -> pd.DataFrame:
+    """Per-customer features computed only from transactions up to `as_of`."""
+    history = tx[tx["transaction_date"] <= as_of]
+    if history.empty:
+        return pd.DataFrame()
+    grouped = history.groupby("customer_id")
+    features = pd.DataFrame(
+        {
+            "recency_days": (as_of - grouped["transaction_date"].max()).dt.days,
+            "tenure_days": (as_of - grouped["transaction_date"].min()).dt.days,
+            "n_transactions": grouped["transaction_date"].nunique(),
+            "total_spend": grouped["amount"].sum(),
+            "avg_order_value": grouped["amount"].mean(),
+            "max_order_value": grouped["amount"].max(),
+            "n_distinct_months": history.assign(month=history["transaction_date"].dt.to_period("M"))
+            .groupby("customer_id")["month"]
+            .nunique(),
+        }
+    )
+    recent = history[history["transaction_date"] > as_of - pd.Timedelta(days=90)]
+    recent_grouped = recent.groupby("customer_id")
+    features["orders_last_90d"] = recent_grouped["transaction_date"].nunique().reindex(features.index).fillna(0)
+    features["spend_last_90d"] = recent_grouped["amount"].sum().reindex(features.index).fillna(0)
+    features["avg_gap_days"] = features["tenure_days"] / features["n_transactions"].clip(lower=1)
+    features["spend_per_day"] = features["total_spend"] / features["tenure_days"].clip(lower=1)
+    return features.fillna(0.0)
+
+
+BOOSTED_LABEL = "Gradient boosting (RFM features)"
+
+
+def boosted_holdout(
+    calibration: pd.DataFrame, cutoff: pd.Timestamp, holdout_days: int, scored_index: pd.Index
+) -> pd.Series:
+    """Train a gradient-boosted model on an inner window, then predict the holdout.
+
+    Features are built as of the inner cutoff and the target is the spend in the
+    window that follows it, so the model never sees the holdout it is scored on.
+    """
+    inner_cut = cutoff - pd.Timedelta(days=holdout_days)
+    train_features = rfm_features(calibration, inner_cut)
+    if len(train_features) < 50:
+        return pd.Series(0.0, index=scored_index)
+
+    inner_window = calibration[
+        (calibration["transaction_date"] > inner_cut) & (calibration["transaction_date"] <= cutoff)
+    ]
+    target = inner_window.groupby("customer_id")["amount"].sum().reindex(train_features.index).fillna(0.0)
+
+    model = HistGradientBoostingRegressor(
+        max_iter=400,
+        learning_rate=0.05,
+        max_leaf_nodes=31,
+        min_samples_leaf=20,
+        l2_regularization=1.0,
+        random_state=0,
+    )
+    model.fit(train_features, target)
+
+    predict_features = rfm_features(calibration, cutoff).reindex(scored_index).fillna(0.0)
+    predictions = np.clip(model.predict(predict_features), 0.0, None)
+    return pd.Series(predictions, index=scored_index)
 
 
 def previous_window_spend(calibration: pd.DataFrame, cutoff: pd.Timestamp, holdout_days: int) -> pd.Series:
@@ -107,6 +168,7 @@ def evaluate(tx: pd.DataFrame, holdout_days: int) -> dict:
     frame["baseline_spend"] = previous_window_spend(calibration, cutoff, holdout_days).reindex(frame.index).fillna(0)
     frame["mean_spend"] = historical_mean_spend(calibration, cutoff, holdout_days)
     frame["zero_spend"] = 0.0
+    frame["boosted_spend"] = boosted_holdout(calibration, cutoff, holdout_days, frame.index)
 
     # Only customers seen during calibration can be scored.
     predicted_total = float(frame["predicted_spend"].sum())
@@ -137,6 +199,7 @@ def evaluate(tx: pd.DataFrame, holdout_days: int) -> dict:
     comparisons = {}
     for label, column in (
         ("BG/NBD + Gamma-Gamma", "predicted_spend"),
+        (BOOSTED_LABEL, "boosted_spend"),
         ("Historical mean per customer", "mean_spend"),
         ("Previous 90 days repeated", "baseline_spend"),
         ("Predict zero", "zero_spend"),
