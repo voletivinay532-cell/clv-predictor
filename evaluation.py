@@ -143,7 +143,11 @@ def evaluate(tx: pd.DataFrame, holdout_days: int) -> dict:
     ):
         series = frame[column]
         total = float(series.sum())
-        rho = stats.spearmanr(series, frame["actual_spend"]).statistic
+        rho = (
+            stats.spearmanr(series, frame["actual_spend"]).statistic
+            if series.nunique() > 1
+            else float("nan")
+        )
         top = frame.assign(score=series).nlargest(max(1, int(round(len(frame) * 0.1))), "score")
         comparisons[label] = {
             "mae": round(float(np.mean(np.abs(series - frame["actual_spend"]))), 2),
