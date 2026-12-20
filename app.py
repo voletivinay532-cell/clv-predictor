@@ -667,6 +667,12 @@ def main() -> None:
             "Days since last order",
         ]
         display["P(active)"] = display["P(active)"].map(lambda v: f"{v * 100:.0f}%")
+        display[f"CLV {int(horizon)}m"] = display[f"CLV {int(horizon)}m"].round(0)
+        display[f"Orders {int(horizon)}m"] = display[f"Orders {int(horizon)}m"].round(2)
+        display["Expected order value"] = display["Expected order value"].round(0)
+        display["Avg order value"] = display["Avg order value"].round(0)
+        display["Revenue so far"] = display["Revenue so far"].round(0)
+        display["Days since last order"] = display["Days since last order"].astype(int)
         st.dataframe(display.sort_values(f"CLV {int(horizon)}m", ascending=False), width="stretch", height=320)
         st.download_button(
             "Download customer-level scores (CSV)",
